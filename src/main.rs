@@ -1585,7 +1585,7 @@ impl Lab {
                             } else {
                                 format!("{blockers} banner blocker(s)")
                             }))
-                            .child(div().mt_1().text_xs().text_color(rgb(theme.muted)).child(format!("{issues} check(s) need attention. Click a check for the reason and the next step."))),
+                            .child(div().mt_1().text_xs().text_color(rgb(theme.muted)).child(attention_copy(issues))),
                     ),
             )
             .child(
@@ -1736,6 +1736,8 @@ impl Lab {
     fn inspector(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let body = if let Some(template) = self.current() {
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap_3()
@@ -1745,42 +1747,22 @@ impl Lab {
                 .child(meta(theme, "sound", &template.sound_file()))
                 .child(meta(theme, "trigger", &if template.delay > 0.0 { format!("{}s", template.delay as i32) } else { "immediate".into() }))
                 .child(inspector_label(theme, "SWIFT"))
-                .child(
-                    div()
-                        .p_3()
-                        .rounded_xl()
-                        .bg(rgb(theme.inset))
-                        .border_1()
-                        .border_color(rgb(theme.line))
-                        .font_family("JetBrains Mono")
-                        .text_xs()
-                        .text_color(rgb(theme.muted))
-                        .child(template.swift_snippet()),
-                )
+                .child(code_block(theme, template.swift_snippet()))
                 .child(inspector_label(theme, "USERINFO"))
-                .child(
-                    div()
-                        .p_3()
-                        .rounded_xl()
-                        .bg(rgb(theme.inset))
-                        .border_1()
-                        .border_color(rgb(theme.line))
-                        .font_family("JetBrains Mono")
-                        .text_xs()
-                        .text_color(rgb(theme.muted))
-                        .child(template.user_info_json()),
-                )
+                .child(code_block(theme, template.user_info_json()))
                 .into_any_element()
         } else if let Some(id) = self.selected_event {
             if let Some(event) = self.service.events.iter().find(|event| event.id == id) {
                 div()
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .child(meta(theme, "kind", event.kind.raw()))
                     .child(meta(theme, "time", &event.time_label()))
-                    .child(div().text_sm().child(event.title.clone()))
-                    .child(div().font_family("JetBrains Mono").text_xs().child(event.detail.clone()))
+                    .child(div().text_sm().whitespace_normal().child(event.title.clone()))
+                    .child(div().font_family("JetBrains Mono").text_xs().whitespace_normal().child(event.detail.clone()))
                     .into_any_element()
             } else {
                 div().text_sm().text_color(rgb(theme.faint)).child("Select an event.").into_any_element()
@@ -1791,7 +1773,10 @@ impl Lab {
         div()
             .id("inspector")
             .w(px(360.))
+            .min_w_0()
+            .flex_shrink_0()
             .h_full()
+            .overflow_x_hidden()
             .overflow_y_scroll()
             .p_4()
             .bg(rgb(theme.rail))
@@ -2372,6 +2357,126 @@ fn meta(theme: Theme, key: &str, value: &str) -> impl IntoElement {
         .py(px(2.))
         .child(div().w(px(84.)).font_family("JetBrains Mono").text_xs().text_color(rgb(theme.faint)).child(key.to_string()))
         .child(div().font_family("JetBrains Mono").text_xs().child(if value.is_empty() { "—".to_string() } else { value.to_string() }))
+}
+
+fn attention_copy(count: usize) -> String {
+    match count {
+        0 => "No checks need attention. Click a check for the reason and the next step.".into(),
+        1 => "1 check needs attention. Click a check for the reason and the next step.".into(),
+        n => format!("{n} checks need attention. Click a check for the reason and the next step."),
+    }
+}
+
+const INSPECTOR_CODE_WIDTH: f32 = 328.;
+const INSPECTOR_CODE_INNER: f32 = 302.;
+const INSPECTOR_CODE_COLS: usize = 38;
+const INSPECTOR_CODE_INDENT: usize = 6;
+
+fn wrap_code_lines(text: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    for raw in text.lines() {
+        if raw.trim().is_empty() {
+            lines.push(" ".into());
+            continue;
+        }
+        wrap_code_line(raw, INSPECTOR_CODE_COLS, &mut lines);
+    }
+    if lines.is_empty() {
+        lines.push(" ".into());
+    }
+    lines
+}
+
+fn wrap_code_line(line: &str, width: usize, out: &mut Vec<String>) {
+    let indent_len = line.chars().take_while(|ch| *ch == ' ').count().min(INSPECTOR_CODE_INDENT);
+    let hang_len = (indent_len + 2).min(width.saturating_sub(12));
+    let first_prefix = " ".repeat(indent_len);
+    let hang = " ".repeat(hang_len);
+    let mut tokens: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+    if tokens.is_empty() {
+        out.push(" ".into());
+        return;
+    }
+    let mut first = true;
+    while !tokens.is_empty() {
+        let prefix = if first { first_prefix.as_str() } else { hang.as_str() };
+        let room = width.saturating_sub(prefix.chars().count()).max(1);
+        let mut taken = String::new();
+        while let Some(token) = tokens.first() {
+            let token_len = token.chars().count();
+            let extra = if taken.is_empty() { token_len } else { taken.chars().count() + 1 + token_len };
+            if extra <= room {
+                if !taken.is_empty() {
+                    taken.push(' ');
+                }
+                taken.push_str(token);
+                tokens.remove(0);
+                continue;
+            }
+            if taken.is_empty() {
+                if token_len <= room {
+                    taken.push_str(token);
+                    tokens.remove(0);
+                } else {
+                    let (head, rest) = split_code_token(token, room);
+                    taken.push_str(&head);
+                    tokens.remove(0);
+                    if !rest.is_empty() {
+                        tokens.insert(0, rest);
+                    }
+                }
+            }
+            break;
+        }
+        if taken.is_empty() {
+            break;
+        }
+        out.push(format!("{prefix}{taken}"));
+        first = false;
+    }
+}
+
+fn split_code_token(token: &str, room: usize) -> (String, String) {
+    let chars: Vec<char> = token.chars().collect();
+    if chars.len() <= room {
+        return (token.to_string(), String::new());
+    }
+    let window = &chars[..room.min(chars.len())];
+    if let Some(idx) = window
+        .iter()
+        .rposition(|ch| matches!(ch, '(' | ')' | ',' | ':' | '[' | ']' | '{' | '}'))
+    {
+        if idx + 1 >= 4 {
+            return (
+                chars[..=idx].iter().collect(),
+                chars[idx + 1..].iter().collect(),
+            );
+        }
+    }
+    (
+        chars[..room].iter().collect(),
+        chars[room..].iter().collect(),
+    )
+}
+
+fn code_block(theme: Theme, text: String) -> impl IntoElement {
+    div()
+        .w(px(INSPECTOR_CODE_WIDTH))
+        .overflow_hidden()
+        .p_3()
+        .rounded_xl()
+        .bg(rgb(theme.inset))
+        .border_1()
+        .border_color(rgb(theme.line))
+        .font_family("JetBrains Mono")
+        .text_xs()
+        .text_color(rgb(theme.muted))
+        .children(wrap_code_lines(&text).into_iter().map(|line| {
+            div()
+                .w(px(INSPECTOR_CODE_INNER))
+                .whitespace_normal()
+                .child(line)
+        }))
 }
 
 fn inspector_label(theme: Theme, label: &str) -> impl IntoElement {
