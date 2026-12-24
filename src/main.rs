@@ -8,8 +8,8 @@ use std::time::Duration;
 use chrono::Local;
 use gpui::{
     App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, KeyBinding, QuitMode,
-    SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div, prelude::*,
-    px, rgb, size,
+    SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, div,
+    linear_color_stop, linear_gradient, prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 use notification_lab::cli::{Request, Response};
@@ -175,7 +175,7 @@ impl Lab {
                         lab.view = View::Template(template.id);
                     }
                     lab.show_palette = true;
-                    lab.fields.palette.update(cx, |field, cx| field.set_text("send", cx));
+                    lab.fields.palette.update(cx, |field, cx| field.set_text("", cx));
                 }
                 "activity" => lab.view = View::Activity,
                 "diagnostics" | "guide" => lab.view = View::Diagnostics,
@@ -256,6 +256,34 @@ impl Lab {
             template.reply_button_title = reply_button;
             template.reply_placeholder = reply_placeholder;
             template.image_path = if image.trim().is_empty() { None } else { Some(image) };
+        }
+    }
+
+    fn tint_fields(&self, theme: Theme, cx: &mut Context<Self>) {
+        let accent = rgb(theme.accent).into();
+        let selection = gpui::rgba((theme.accent << 8) | 0x44).into();
+        let placeholder = gpui::rgba((theme.faint << 8) | 0xcc).into();
+        for field in [
+            &self.fields.name,
+            &self.fields.title,
+            &self.fields.subtitle,
+            &self.fields.message,
+            &self.fields.group,
+            &self.fields.thread,
+            &self.fields.url,
+            &self.fields.bundle,
+            &self.fields.command,
+            &self.fields.reply_button,
+            &self.fields.reply_placeholder,
+            &self.fields.image,
+            &self.fields.filter,
+            &self.fields.palette,
+        ] {
+            field.update(cx, |field, _| {
+                field.accent = accent;
+                field.selection = selection;
+                field.placeholder_color = placeholder;
+            });
         }
     }
 
@@ -518,18 +546,30 @@ impl Lab {
         let templates = self.templates.clone();
         if templates.len() < 4 { return; }
         let samples = [
-            (EventKind::Sent, format!("Sent “{}”", templates[0].title), templates[0].id, templates[0].name.clone()),
-            (EventKind::Clicked, format!("Clicked “{}”", templates[0].title), templates[0].id, templates[0].name.clone()),
-            (EventKind::Reply, "Reply".into(), templates[3].id, templates[3].name.clone()),
-            (EventKind::Action, "Pressed “Join”".into(), templates[2].id, templates[2].name.clone()),
+            (EventKind::Sent, format!("Sent “{}”", templates[0].title), "Immediate delivery".to_string(), templates[0].id, templates[0].name.clone()),
+            (EventKind::Clicked, format!("Clicked “{}”", templates[0].title), "No click action".to_string(), templates[0].id, templates[0].name.clone()),
+            (EventKind::Sent, format!("Sent “{}”", templates[1].title), "Opens https://example.com".to_string(), templates[1].id, templates[1].name.clone()),
+            (EventKind::Scheduled, format!("Scheduled “{}”", templates[5].title), "Fires in 5.0s".to_string(), templates[5].id, templates[5].name.clone()),
+            (EventKind::Delivered, "Delivered scheduled notification".into(), "Reminder".to_string(), templates[5].id, templates[5].name.clone()),
+            (EventKind::Reply, "Reply".into(), "Yes, 12:30 at the usual place".to_string(), templates[3].id, templates[3].name.clone()),
+            (EventKind::Presented, "Presented in foreground".into(), templates[2].title.clone(), templates[2].id, templates[2].name.clone()),
+            (EventKind::Action, "Pressed “Join”".into(), format!("on “{}”", templates[2].title), templates[2].id, templates[2].name.clone()),
+            (EventKind::Dismissed, format!("Dismissed “{}”", templates[2].title), "Reported by the category".to_string(), templates[2].id, templates[2].name.clone()),
         ];
-        for (kind, title, id, name) in samples {
+        let total = samples.len();
+        for (index, (kind, title, detail, id, name)) in samples.into_iter().enumerate() {
             let mut event = notification_lab::model::LogEvent::new(kind, title);
+            event.detail = detail.to_string();
             event.template_id = Some(id);
             event.template_name = name;
             event.notification_id = Uuid::new_v4().to_string();
+            event.at -= chrono::Duration::seconds(((total - index) * 37) as i64);
             self.service.insert(event);
         }
+        for template in templates.iter().take(2) {
+            self.service.mark_delivered(template, &Uuid::new_v4().to_string());
+        }
+        self.service.badge = 2;
     }
 }
 
@@ -580,15 +620,20 @@ struct Theme {
     rail: u32,
     surface: u32,
     raised: u32,
+    inset: u32,
     line: u32,
     text: u32,
     muted: u32,
     faint: u32,
     accent: u32,
     accent_ink: u32,
+    accent_soft: u32,
     danger: u32,
     warn: u32,
     ok: u32,
+    scrim: u32,
+    stage_from: u32,
+    stage_to: u32,
 }
 
 impl Theme {
@@ -598,33 +643,51 @@ impl Theme {
                 bg: 0x07090d,
                 rail: 0x0c1016,
                 surface: 0x121821,
-                raised: 0x1a2230,
-                line: 0x2a3548,
-                text: 0xf4f7fb,
-                muted: 0x93a0b5,
-                faint: 0x66758c,
-                accent: 0x5eead4,
-                accent_ink: 0x042f2e,
+                raised: 0x1a2433,
+                inset: 0x0b1017,
+                line: 0x31445c,
+                text: 0xf5f8fc,
+                muted: 0xc3cedb,
+                faint: 0x8b9bb0,
+                accent: 0x45ead0,
+                accent_ink: 0x031c19,
+                accent_soft: 0x123832,
                 danger: 0xfb7185,
-                warn: 0xfbbf24,
-                ok: 0x34d399,
+                warn: 0xf5c14a,
+                ok: 0x3dd68c,
+                scrim: 0x03070ccc,
+                stage_from: 0x16343a,
+                stage_to: 0x101820,
             },
             Appearance::Light => Self {
-                bg: 0xf3f0e8,
-                rail: 0xe9e4d8,
-                surface: 0xfffcf7,
-                raised: 0xffffff,
-                line: 0xd9d1c3,
-                text: 0x1b1a17,
-                muted: 0x5e584e,
-                faint: 0x8a8175,
-                accent: 0x0f766e,
-                accent_ink: 0xf4fffc,
-                danger: 0xbe123c,
-                warn: 0xb45309,
-                ok: 0x047857,
+                bg: 0xd5dee8,
+                rail: 0xf7f9fc,
+                surface: 0xffffff,
+                raised: 0xeef3f8,
+                inset: 0xe7eef5,
+                line: 0x8fa0b3,
+                text: 0x0a1628,
+                muted: 0x24364c,
+                faint: 0x3d536b,
+                accent: 0x0a6b64,
+                accent_ink: 0xf4fffd,
+                accent_soft: 0xb7e6df,
+                danger: 0x9f1239,
+                warn: 0x8a4b00,
+                ok: 0x0a6b3c,
+                scrim: 0x0a1628a8,
+                stage_from: 0xc5ebe4,
+                stage_to: 0xd7e4f0,
             },
         }
+    }
+
+    fn wash(self) -> gpui::Background {
+        linear_gradient(
+            155.,
+            linear_color_stop(rgb(self.stage_from), 0.),
+            linear_color_stop(rgb(self.stage_to), 1.),
+        )
     }
 }
 
@@ -632,6 +695,7 @@ impl Render for Lab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_fields(cx);
         let theme = Theme::from(self.prefs.appearance);
+        self.tint_fields(theme, cx);
         let filter = self.fields.filter.read(cx).text().to_ascii_lowercase();
 
         div()
@@ -703,23 +767,44 @@ impl Lab {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(rgb(theme.accent)))
-                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("NOTIFICATION LAB"))
-                    .child(div().text_xs().text_color(rgb(theme.faint)).child(VERSION)),
+                    .gap_3()
+                    .child(
+                        div()
+                            .w(px(32.))
+                            .h(px(32.))
+                            .rounded_xl()
+                            .bg(rgb(theme.accent))
+                            .shadow_md()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(theme.accent_ink))
+                            .child("N"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Notification Lab"))
+                            .child(div().text_xs().text_color(rgb(theme.faint)).child(format!("Workbench  {VERSION}"))),
+                    ),
             )
             .child(div().flex_1())
             .child(
                 div()
                     .id("open-palette")
+                    .w(px(340.))
                     .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .bg(rgb(theme.surface))
+                    .h(px(36.))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded_xl()
+                    .bg(rgb(theme.inset))
                     .border_1()
                     .border_color(rgb(theme.line))
-                    .text_sm()
-                    .text_color(rgb(theme.muted))
                     .cursor_pointer()
                     .hover(|style| style.border_color(rgb(theme.accent)))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -728,20 +813,28 @@ impl Lab {
                         window.focus(&handle, cx);
                         cx.notify();
                     }))
-                    .child(if cfg!(target_os = "macos") { "Jump or run    ⌘K" } else { "Jump or run    Ctrl+K" }),
+                    .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.accent)).child("Go"))
+                    .child(div().flex_1().text_sm().text_color(rgb(theme.muted)).child("Search commands and templates"))
+                    .child(kbd(theme, if cfg!(target_os = "macos") { "⌘K" } else { "Ctrl K" })),
             )
             .child(
-                chip(theme, if appearance == Appearance::Dark { "Light" } else { "Dark" })
-                    .id("appearance")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.prefs.appearance = if this.prefs.appearance == Appearance::Dark {
-                            Appearance::Light
-                        } else {
-                            Appearance::Dark
-                        };
+                div()
+                    .flex()
+                    .p(px(3.))
+                    .rounded_xl()
+                    .bg(rgb(theme.inset))
+                    .border_1()
+                    .border_color(rgb(theme.line))
+                    .child(seg(theme, "Dark", appearance == Appearance::Dark).id("appearance-dark").on_click(cx.listener(|this, _, _, cx| {
+                        this.prefs.appearance = Appearance::Dark;
                         this.persist();
                         cx.notify();
-                    })),
+                    })))
+                    .child(seg(theme, "Light", appearance == Appearance::Light).id("appearance-light").on_click(cx.listener(|this, _, _, cx| {
+                        this.prefs.appearance = Appearance::Light;
+                        this.persist();
+                        cx.notify();
+                    }))),
             )
             .child(
                 chip(theme, "Settings")
@@ -755,14 +848,17 @@ impl Lab {
                 div()
                     .id("send")
                     .px_4()
-                    .py_1()
+                    .h(px(34.))
+                    .flex()
+                    .items_center()
                     .rounded_full()
                     .bg(rgb(theme.accent))
                     .text_color(rgb(theme.accent_ink))
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .cursor_pointer()
-                    .hover(|style| style.opacity(0.88))
+                    .shadow_md()
+                    .hover(|style| style.opacity(0.9))
                     .on_click(cx.listener(|this, _, _, cx| this.send_current(cx)))
                     .child("Send"),
             )
@@ -774,12 +870,25 @@ impl Lab {
             .items_center()
             .gap_3()
             .px_4()
-            .h(px(36.))
-            .bg(rgb(theme.surface))
+            .h(px(38.))
+            .bg(rgb(theme.accent_soft))
             .border_b_1()
             .border_color(rgb(theme.line))
+            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.accent)).child("CLI"))
             .child(div().text_sm().child("Use the lab from a terminal"))
-            .child(div().font_family("JetBrains Mono").text_xs().text_color(rgb(theme.muted)).child("notiflab send -t \"Done\""))
+            .child(
+                div()
+                    .px_2()
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .rounded_md()
+                    .bg(rgb(theme.surface))
+                    .font_family("JetBrains Mono")
+                    .text_xs()
+                    .text_color(rgb(theme.muted))
+                    .child("notiflab send -t \"Done\""),
+            )
             .child(div().flex_1())
             .child(
                 chip(theme, "Install notiflab")
@@ -822,29 +931,45 @@ impl Lab {
             .bg(rgb(theme.rail))
             .border_r_1()
             .border_color(rgb(theme.line))
-            .child(div().px_3().pt_3().pb_1().text_xs().text_color(rgb(theme.faint)).child("SESSION"))
+            .child(section_label(theme, "SESSION"))
             .children(destinations.into_iter().map(|(label, view, count)| {
                 let selected = self.view == view;
                 div()
                     .id(label)
                     .mx_2()
                     .mb_1()
-                    .px_3()
-                    .py_2()
-                    .rounded_lg()
+                    .px_2()
+                    .h(px(36.))
+                    .rounded_xl()
                     .flex()
-                    .justify_between()
+                    .items_center()
+                    .gap_2()
                     .cursor_pointer()
-                    .bg(if selected { rgb(theme.raised) } else { rgb(theme.rail) })
+                    .bg(if selected { rgb(theme.accent_soft) } else { rgb(theme.rail) })
                     .hover(|style| style.bg(rgb(theme.surface)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.view = view;
                         cx.notify();
                     }))
-                    .child(div().text_sm().child(label))
-                    .child(div().font_family("JetBrains Mono").text_xs().text_color(rgb(theme.faint)).child(count.to_string()))
+                    .child(div().w(px(3.)).h(px(16.)).rounded_full().bg(if selected { rgb(theme.accent) } else { gpui::rgba(0x00000000) }))
+                    .child(div().flex_1().text_sm().font_weight(if selected { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::MEDIUM }).child(label))
+                    .child(
+                        div()
+                            .min_w(px(22.))
+                            .px_2()
+                            .h(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(if selected { rgb(theme.surface) } else { rgb(theme.inset) })
+                            .font_family("JetBrains Mono")
+                            .text_xs()
+                            .text_color(if selected { rgb(theme.accent) } else { rgb(theme.muted) })
+                            .child(count.to_string()),
+                    )
             }))
-            .child(div().px_3().pt_3().pb_1().text_xs().text_color(rgb(theme.faint)).child("LIBRARY"))
+            .child(section_label(theme, "LIBRARY"))
             .child(
                 div()
                     .id("templates")
@@ -858,16 +983,18 @@ impl Lab {
                     }).map(|template| {
                         let id = template.id;
                         let selected = self.view == View::Template(id);
+                        let mark = template.name.chars().next().unwrap_or('N').to_uppercase().to_string();
                         div()
                             .id(SharedString::from(id.to_string()))
                             .mb_1()
-                            .px_3()
+                            .px_2()
                             .py_2()
-                            .rounded_lg()
+                            .rounded_xl()
+                            .flex()
+                            .items_center()
+                            .gap_2()
                             .cursor_pointer()
-                            .bg(if selected { rgb(theme.raised) } else { rgb(theme.rail) })
-                            .border_1()
-                            .border_color(if selected { rgb(theme.accent) } else { rgb(theme.rail) })
+                            .bg(if selected { rgb(theme.accent_soft) } else { rgb(theme.rail) })
                             .hover(|style| style.bg(rgb(theme.surface)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.pull_fields(cx);
@@ -875,12 +1002,30 @@ impl Lab {
                                 this.fields.bound = None;
                                 cx.notify();
                             }))
-                            .child(div().text_sm().child(template.name.clone()))
                             .child(
                                 div()
+                                    .w(px(28.))
+                                    .h(px(28.))
+                                    .rounded_lg()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(if selected { rgb(theme.accent) } else { rgb(theme.inset) })
                                     .text_xs()
-                                    .text_color(rgb(theme.faint))
-                                    .child(if template.traits().is_empty() { template.title.clone() } else { template.traits().join("  ") }),
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(if selected { rgb(theme.accent_ink) } else { rgb(theme.muted) })
+                                    .child(mark),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .child(div().text_sm().font_weight(if selected { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::MEDIUM }).child(template.name.clone()))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(theme.faint))
+                                            .child(if template.traits().is_empty() { template.title.clone() } else { template.traits().join(" · ") }),
+                                    ),
                             )
                     })),
             )
@@ -924,7 +1069,8 @@ impl Lab {
             .flex_1()
             .h_full()
             .overflow_y_scroll()
-            .p_5()
+            .p_4()
+            .bg(rgb(theme.bg))
             .child(match self.view {
                 View::Template(_) => self.editor(theme, cx).into_any_element(),
                 View::Activity => self.activity(theme, cx).into_any_element(),
@@ -1098,10 +1244,11 @@ impl Lab {
         div()
             .id("banner-stage")
             .rounded_2xl()
-            .p_6()
-            .bg(rgb(theme.surface))
+            .p_5()
+            .bg(theme.wash())
             .border_1()
             .border_color(rgb(theme.line))
+            .shadow_md()
             .flex()
             .flex_col()
             .gap_3()
@@ -1109,58 +1256,104 @@ impl Lab {
                 this.banner_hover = *hovered;
                 cx.notify();
             }))
-            .child(div().text_xs().text_color(rgb(theme.faint)).child("LIVE PREVIEW"))
             .child(
                 div()
-                    .w(px(380.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(rgb(theme.accent)))
+                            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.text)).child("LIVE PREVIEW")),
+                    )
+                    .child(
+                        div()
+                            .px_2()
+                            .h(px(22.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(rgb(theme.surface))
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(theme.accent))
+                            .child(template.level.label()),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(440.))
                     .rounded_2xl()
                     .p_4()
-                    .bg(rgb(theme.raised))
+                    .bg(rgb(theme.surface))
                     .border_1()
                     .border_color(rgb(theme.line))
                     .shadow_lg()
                     .flex()
-                    .gap_3()
+                    .flex_col()
+                    .gap_2()
                     .child(
                         div()
-                            .w(px(36.))
-                            .h(px(36.))
-                            .rounded_lg()
-                            .bg(rgb(theme.accent))
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .text_color(rgb(theme.accent_ink))
-                            .child("N"),
+                            .justify_between()
+                            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.faint)).child(APP_NAME))
+                            .child(div().text_xs().text_color(rgb(theme.faint)).child("now")),
                     )
                     .child(
                         div()
-                            .flex_1()
-                            .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(if template.title.is_empty() { APP_NAME.to_string() } else { template.title.clone() }))
-                            .when(!template.subtitle.is_empty(), |this| {
-                                this.child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(template.subtitle.clone()))
-                            })
-                            .child(div().text_sm().text_color(rgb(theme.muted)).child(template.message.clone())),
-                    )
-                    .when(self.banner_hover && (!actions.is_empty() || template.reply_enabled), |this| {
-                        this.child(
-                            div()
-                                .px_3()
-                                .py_1()
-                                .rounded_full()
-                                .bg(rgb(theme.surface))
-                                .text_sm()
-                                .child(if actions.len() == 1 && !template.reply_enabled {
-                                    actions[0].title.clone()
-                                } else if actions.is_empty() {
-                                    template.reply_button_title.clone()
-                                } else {
-                                    "Options".into()
-                                }),
-                        )
-                    }),
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .w(px(40.))
+                                    .h(px(40.))
+                                    .rounded_xl()
+                                    .bg(rgb(theme.accent))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(rgb(theme.accent_ink))
+                                    .child("N"),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(if template.title.is_empty() { APP_NAME.to_string() } else { template.title.clone() }))
+                                    .when(!template.subtitle.is_empty(), |this| {
+                                        this.child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(template.subtitle.clone()))
+                                    })
+                                    .child(div().text_sm().text_color(rgb(theme.muted)).child(template.message.clone())),
+                            )
+                            .when(self.banner_hover && (!actions.is_empty() || template.reply_enabled), |this| {
+                                this.child(
+                                    div()
+                                        .px_3()
+                                        .h(px(28.))
+                                        .flex()
+                                        .items_center()
+                                        .rounded_full()
+                                        .bg(rgb(theme.accent_soft))
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(theme.accent))
+                                        .child(if actions.len() == 1 && !template.reply_enabled {
+                                            actions[0].title.clone()
+                                        } else if actions.is_empty() {
+                                            template.reply_button_title.clone()
+                                        } else {
+                                            "Options".into()
+                                        }),
+                                )
+                            }),
+                    ),
             )
-            .child(div().text_xs().text_color(rgb(theme.faint)).child("Hover the banner to reveal actions. The preview follows the template as you edit."))
+            .child(div().text_xs().text_color(rgb(theme.muted)).child("Hover the banner to reveal actions. The preview follows the template as you edit."))
     }
 
     fn history(&self, theme: Theme, template_id: Uuid, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1189,27 +1382,84 @@ impl Lab {
 
     fn activity(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.service.events.clone();
+        let interactions = rows.iter().filter(|event| event.kind.is_interaction()).count();
+        let errors = rows.iter().filter(|event| matches!(event.kind, EventKind::Error | EventKind::Warning)).count();
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(heading(theme, "Activity", &format!("{} events", rows.len())))
-            .child(chip(theme, "Clear log").id("clear-log").on_click(cx.listener(|this, _, _, cx| {
-                this.service.clear_log(None);
-                cx.notify();
-            })))
-            .when(rows.is_empty(), |this| this.child(empty(theme, "No activity yet", "Pick a template and send it. Deliveries, clicks, and replies land here.")))
-            .children(rows.into_iter().map(|event| {
-                let id = event.id;
+            .child(
                 div()
-                    .id(SharedString::from(id.to_string()))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_event = Some(id);
+                    .flex()
+                    .items_end()
+                    .justify_between()
+                    .child(heading(theme, "Activity", "Every send, delivery, and response, newest first."))
+                    .child(chip(theme, "Clear log").id("clear-log").on_click(cx.listener(|this, _, _, cx| {
+                        this.service.clear_log(None);
                         cx.notify();
-                    }))
-                    .child(event_line(theme, event))
-            }))
+                    }))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(stat(theme, "Events", &rows.len().to_string(), "in this session", theme.accent))
+                    .child(stat(theme, "Interactions", &interactions.to_string(), "clicks, replies, dismissals", theme.ok))
+                    .child(stat(theme, "In center", &self.service.delivered.len().to_string(), "still listed", theme.warn))
+                    .child(stat(theme, "Attention", &errors.to_string(), "warnings and errors", theme.danger)),
+            )
+            .when(rows.is_empty(), |this| {
+                this.child(
+                    div()
+                        .rounded_2xl()
+                        .border_1()
+                        .border_color(rgb(theme.line))
+                        .bg(rgb(theme.surface))
+                        .shadow_md()
+                        .child(empty(theme, "No activity yet", "Pick a template and send it. Deliveries, clicks, and replies land here.")),
+                )
+            })
+            .when(!rows.is_empty(), |this| {
+                this.child(
+                div()
+                    .rounded_2xl()
+                    .border_1()
+                    .border_color(rgb(theme.line))
+                    .bg(rgb(theme.surface))
+                    .shadow_md()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .px_4()
+                            .h(px(36.))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .border_b_1()
+                            .border_color(rgb(theme.line))
+                            .bg(rgb(theme.raised))
+                            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.faint)).child("EVENT STREAM"))
+                            .child(div().text_xs().text_color(rgb(theme.muted)).child(format!("{} rows", rows.len()))),
+                    )
+                    .children(rows.into_iter().enumerate().map(|(index, event)| {
+                        let id = event.id;
+                        let selected = self.selected_event == Some(id);
+                        div()
+                            .id(SharedString::from(id.to_string()))
+                            .px_3()
+                            .py_2()
+                            .cursor_pointer()
+                            .bg(if selected { rgb(theme.accent_soft) } else { rgb(theme.surface) })
+                            .when(index > 0, |this| this.border_t_1().border_color(rgb(theme.line)))
+                            .hover(|style| style.bg(rgb(theme.raised)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected_event = Some(id);
+                                cx.notify();
+                            }))
+                            .child(event_line(theme, event))
+                    })),
+                )
+            })
     }
 
     fn center_view(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1278,78 +1528,209 @@ impl Lab {
     }
 
     fn diagnostics_view(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let issues = self.diagnostics.issue_count();
+        let blockers = self.diagnostics.blockers().len();
+        let passing = self.diagnostics.checks.iter().filter(|check| check.status == CheckStatus::Ok).count();
+        let total = self.diagnostics.checks.len();
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(heading(theme, "Health", &format!("{} issues", self.diagnostics.issue_count())))
             .child(
-                div().flex().gap_2()
-                    .child(chip(theme, "Re-run").id("rerun").on_click(cx.listener(|this, _, _, cx| {
-                        let current = this.current().cloned();
-                        this.diagnostics.run(&this.service, current.as_ref());
-                        cx.notify();
-                    })))
-                    .child(chip(theme, "Send test banner").id("test").on_click(cx.listener(|this, _, _, cx| this.send_test(cx)))),
+                div()
+                    .flex()
+                    .items_end()
+                    .justify_between()
+                    .child(heading(theme, "Health", "Checks that decide whether a banner can appear."))
+                    .child(
+                        div().flex().gap_2()
+                            .child(chip(theme, "Re-run").id("rerun").on_click(cx.listener(|this, _, _, cx| {
+                                let current = this.current().cloned();
+                                this.diagnostics.run(&this.service, current.as_ref());
+                                cx.notify();
+                            })))
+                            .child(primary_chip(theme, "Send test banner").id("test").on_click(cx.listener(|this, _, _, cx| this.send_test(cx)))),
+                    ),
+            )
+            .child(
+                div()
+                    .rounded_2xl()
+                    .p_4()
+                    .bg(if blockers == 0 { theme.wash() } else { linear_gradient(155., linear_color_stop(rgb(theme.surface), 0.), linear_color_stop(rgb(theme.raised), 1.)) })
+                    .border_1()
+                    .border_color(if blockers == 0 { rgb(theme.accent) } else { rgb(theme.warn) })
+                    .shadow_md()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(
+                        div()
+                            .w(px(52.))
+                            .h(px(52.))
+                            .rounded_2xl()
+                            .bg(rgb(if blockers == 0 { theme.accent } else { theme.warn }))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(if blockers == 0 { theme.accent_ink } else { theme.text }))
+                            .child(if blockers == 0 { "OK" } else { "!" }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(if blockers == 0 {
+                                "No banner blockers detected".to_string()
+                            } else {
+                                format!("{blockers} banner blocker(s)")
+                            }))
+                            .child(div().mt_1().text_xs().text_color(rgb(theme.muted)).child(format!("{issues} check(s) need attention. Click a check for the reason and the next step."))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(stat(theme, "Blockers", &blockers.to_string(), "would hide a banner", if blockers == 0 { theme.ok } else { theme.danger }))
+                    .child(stat(theme, "Attention", &issues.to_string(), "warnings still open", theme.warn))
+                    .child(stat(theme, "Passing", &passing.to_string(), &format!("of {total} checks"), theme.ok)),
             )
             .when(self.test_waiting, |this| {
                 this.child(self.card(theme, "Did a banner appear?", div()
                     .flex()
                     .gap_2()
-                    .child(chip(theme, "Yes").id("saw").on_click(cx.listener(|this, _, _, cx| { this.test_waiting = false; this.status = "Banners are working.".into(); cx.notify(); })))
-                    .child(chip(theme, "No").id("missed").on_click(cx.listener(|this, _, _, cx| { this.test_waiting = false; this.guide = Some(0); cx.notify(); })))))
+                    .child(primary_chip(theme, "Yes").id("saw").on_click(cx.listener(|this, _, _, cx| { this.test_waiting = false; this.status = "Banners are working.".into(); cx.notify(); })))
+                    .child(chip(theme, "No, troubleshoot").id("missed").on_click(cx.listener(|this, _, _, cx| { this.test_waiting = false; this.guide = Some(0); cx.notify(); })))))
             })
             .when(self.guide.is_some(), |this| {
                 let step = self.guide.unwrap_or(0);
                 let checks: Vec<_> = self.diagnostics.checks.iter().filter(|check| check.affects_banners).cloned().collect();
                 this.child(if let Some(check) = checks.get(step) {
-                    self.card(theme, &format!("Step {} of {}", step + 1, checks.len()), div()
+                    div()
+                        .rounded_2xl()
+                        .p_4()
+                        .bg(rgb(theme.surface))
+                        .border_1()
+                        .border_color(rgb(theme.accent))
+                        .shadow_md()
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(div().text_sm().child(check.title.clone()))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.accent)).child(format!("GUIDED TEST  ·  STEP {} OF {}", step + 1, checks.len())))
+                                .child(
+                                    div().flex().gap_1().children((0..checks.len()).map(|index| {
+                                        div().w(px(18.)).h(px(4.)).rounded_full().bg(if index <= step { rgb(theme.accent) } else { rgb(theme.line) })
+                                    })),
+                                ),
+                        )
+                        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(check.title.clone()))
                         .child(div().text_sm().text_color(rgb(theme.muted)).child(check.summary.clone()))
                         .child(div().flex().gap_2()
-                            .child(chip(theme, "Next cause").id("next-cause").on_click(cx.listener(|this, _, _, cx| {
+                            .child(primary_chip(theme, "Next cause").id("next-cause").on_click(cx.listener(|this, _, _, cx| {
                                 this.guide = Some(this.guide.unwrap_or(0) + 1);
                                 cx.notify();
                             })))
-                            .child(chip(theme, "Done").id("guide-done").on_click(cx.listener(|this, _, _, cx| { this.guide = None; cx.notify(); })))))
-                    .into_any_element()
+                            .child(chip(theme, "Done").id("guide-done").on_click(cx.listener(|this, _, _, cx| { this.guide = None; cx.notify(); }))))
+                        .into_any_element()
                 } else {
                     div().text_sm().child("Out of known causes.").into_any_element()
                 })
             })
-            .children(self.diagnostics.checks.iter().map(|check| {
-                let id = check.id.clone();
-                let open = self.expanded.as_deref() == Some(check.id.as_str());
-                let color = match check.status {
-                    CheckStatus::Problem => theme.danger,
-                    CheckStatus::Warning => theme.warn,
-                    CheckStatus::Ok => theme.ok,
-                    _ => theme.muted,
-                };
+            .child(
                 div()
-                    .id(SharedString::from(check.id.clone()))
-                    .p_3()
-                    .rounded_xl()
-                    .bg(rgb(theme.surface))
+                    .rounded_2xl()
                     .border_1()
                     .border_color(rgb(theme.line))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.expanded = if this.expanded.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
-                        cx.notify();
-                    }))
-                    .child(div().flex().justify_between().child(div().text_sm().child(check.title.clone())).child(div().font_family("JetBrains Mono").text_xs().text_color(rgb(color)).child(check.status.label())))
-                    .child(div().text_xs().text_color(rgb(theme.muted)).child(check.summary.clone()))
-                    .when(open, |this| {
-                        this.child(div().mt_2().text_xs().text_color(rgb(theme.faint)).child(check.why.clone()))
-                            .children(check.steps.iter().enumerate().map(|(index, step)| {
-                                div().text_xs().child(format!("{}. {step}", index + 1))
+                    .bg(rgb(theme.surface))
+                    .shadow_md()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .px_4()
+                            .h(px(36.))
+                            .flex()
+                            .items_center()
+                            .border_b_1()
+                            .border_color(rgb(theme.line))
+                            .bg(rgb(theme.raised))
+                            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.faint)).child("CHECKS")),
+                    )
+                    .children(self.diagnostics.checks.iter().enumerate().map(|(index, check)| {
+                        let id = check.id.clone();
+                        let open = self.expanded.as_deref() == Some(check.id.as_str());
+                        let color = match check.status {
+                            CheckStatus::Problem => theme.danger,
+                            CheckStatus::Warning => theme.warn,
+                            CheckStatus::Ok => theme.ok,
+                            _ => theme.muted,
+                        };
+                        div()
+                            .id(SharedString::from(check.id.clone()))
+                            .px_4()
+                            .py_3()
+                            .when(index > 0, |this| this.border_t_1().border_color(rgb(theme.line)))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(theme.raised)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.expanded = if this.expanded.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
+                                cx.notify();
                             }))
-                    })
-            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_3()
+                                            .child(
+                                                div()
+                                                    .w(px(28.))
+                                                    .h(px(28.))
+                                                    .rounded_lg()
+                                                    .bg(rgb(theme.inset))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(rgb(color))),
+                                            )
+                                            .child(
+                                                div()
+                                                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(check.title.clone()))
+                                                    .child(div().text_xs().text_color(rgb(theme.muted)).child(check.summary.clone())),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .h(px(22.))
+                                            .flex()
+                                            .items_center()
+                                            .rounded_full()
+                                            .bg(rgb(theme.inset))
+                                            .font_family("JetBrains Mono")
+                                            .text_xs()
+                                            .text_color(rgb(color))
+                                            .child(check.status.label()),
+                                    ),
+                            )
+                            .when(open, |this| {
+                                this.child(div().mt_2().ml(px(40.)).text_xs().text_color(rgb(theme.faint)).child(check.why.clone()))
+                                    .children(check.steps.iter().enumerate().map(|(step, text)| {
+                                        div().ml(px(40.)).text_xs().child(format!("{}. {text}", step + 1))
+                                    }))
+                            })
+                    })),
+            )
     }
 
     fn inspector(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1358,15 +1739,37 @@ impl Lab {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(section_label(theme, "REQUEST"))
+                .child(inspector_label(theme, "REQUEST"))
                 .child(meta(theme, "identifier", if template.group_id.is_empty() { "uuid" } else { &template.group_id }))
                 .child(meta(theme, "level", template.level.raw()))
                 .child(meta(theme, "sound", &template.sound_file()))
                 .child(meta(theme, "trigger", &if template.delay > 0.0 { format!("{}s", template.delay as i32) } else { "immediate".into() }))
-                .child(section_label(theme, "SWIFT"))
-                .child(div().font_family("JetBrains Mono").text_xs().text_color(rgb(theme.muted)).child(template.swift_snippet()))
-                .child(section_label(theme, "USERINFO"))
-                .child(div().font_family("JetBrains Mono").text_xs().text_color(rgb(theme.muted)).child(template.user_info_json()))
+                .child(inspector_label(theme, "SWIFT"))
+                .child(
+                    div()
+                        .p_3()
+                        .rounded_xl()
+                        .bg(rgb(theme.inset))
+                        .border_1()
+                        .border_color(rgb(theme.line))
+                        .font_family("JetBrains Mono")
+                        .text_xs()
+                        .text_color(rgb(theme.muted))
+                        .child(template.swift_snippet()),
+                )
+                .child(inspector_label(theme, "USERINFO"))
+                .child(
+                    div()
+                        .p_3()
+                        .rounded_xl()
+                        .bg(rgb(theme.inset))
+                        .border_1()
+                        .border_color(rgb(theme.line))
+                        .font_family("JetBrains Mono")
+                        .text_xs()
+                        .text_color(rgb(theme.muted))
+                        .child(template.user_info_json()),
+                )
                 .into_any_element()
         } else if let Some(id) = self.selected_event {
             if let Some(event) = self.service.events.iter().find(|event| event.id == id) {
@@ -1394,9 +1797,9 @@ impl Lab {
             .bg(rgb(theme.rail))
             .border_l_1()
             .border_color(rgb(theme.line))
-            .child(section_label(theme, "INSPECTOR"))
+            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.faint)).child("INSPECTOR"))
             .child(body)
-            .child(section_label(theme, "ENVIRONMENT"))
+            .child(inspector_label(theme, "ENVIRONMENT"))
             .child(meta(theme, "platform", std::env::consts::OS))
             .child(meta(theme, "badge", &self.service.badge.to_string()))
             .child(meta(theme, "delivered", &self.service.delivered.len().to_string()))
@@ -1446,52 +1849,157 @@ impl Lab {
     fn palette(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.fields.palette.read(cx).text();
         let commands = palette_commands(self, &query);
+        let count = commands.len();
         div()
             .id("palette-scrim")
             .absolute()
             .inset_0()
-            .bg(gpui::rgba(0x00000088))
+            .bg(gpui::rgba(theme.scrim))
             .flex()
             .justify_center()
-            .pt(px(80.))
+            .items_start()
+            .pt(px(64.))
             .on_click(cx.listener(|this, _, _, cx| { this.show_palette = false; cx.notify(); }))
             .child(
                 div()
                     .id("palette")
-                    .w(px(560.))
+                    .w(px(680.))
+                    .flex()
+                    .flex_col()
                     .rounded_2xl()
-                    .bg(rgb(theme.raised))
+                    .bg(rgb(theme.surface))
                     .border_1()
                     .border_color(rgb(theme.line))
                     .shadow_lg()
-                    .p_3()
+                    .overflow_hidden()
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(self.fields.palette.clone())
-                    .children(commands.into_iter().enumerate().map(|(index, command)| {
-                        let selected = index == self.palette_index;
-                        let action = command.action;
+                    .child(
                         div()
-                            .id(("cmd", index))
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .bg(if selected { rgb(theme.surface) } else { rgb(theme.raised) })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.show_palette = false;
-                                run_palette(this, action, cx);
-                            }))
-                            .child(div().text_sm().child(command.title))
-                    })),
+                            .px_4()
+                            .pt_4()
+                            .pb_3()
+                            .border_b_1()
+                            .border_color(rgb(theme.line))
+                            .bg(rgb(theme.raised))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .mb_2()
+                                    .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.accent)).child("COMMAND PALETTE"))
+                                    .child(div().text_xs().text_color(rgb(theme.faint)).child("Jump, send, or open a template")),
+                            )
+                            .child(
+                                div()
+                                    .px_3()
+                                    .h(px(42.))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .rounded_xl()
+                                    .bg(rgb(theme.inset))
+                                    .border_1()
+                                    .border_color(rgb(theme.accent))
+                                    .child(div().text_sm().text_color(rgb(theme.accent)).child("›"))
+                                    .child(div().flex_1().child(self.fields.palette.clone()))
+                                    .child(kbd(theme, "Esc")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("palette-list")
+                            .h(px(520.))
+                            .overflow_y_scroll()
+                            .p_2()
+                            .children({
+                                let mut rows = Vec::new();
+                                let mut last = "";
+                                for (index, command) in commands.into_iter().enumerate() {
+                                    if command.section != last {
+                                        rows.push(
+                                            div()
+                                                .px_3()
+                                                .pt_3()
+                                                .pb_1()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.faint)).child(command.section.to_uppercase()))
+                                                .into_any_element(),
+                                        );
+                                        last = command.section;
+                                    }
+                                    let selected = index == self.palette_index;
+                                    let action = command.action;
+                                    rows.push(
+                                        div()
+                                            .id(("cmd", index))
+                                            .px_2()
+                                            .h(px(42.))
+                                            .rounded_xl()
+                                            .flex()
+                                            .items_center()
+                                            .gap_3()
+                                            .cursor_pointer()
+                                            .bg(if selected { rgb(theme.accent_soft) } else { rgb(theme.surface) })
+                                            .hover(|style| style.bg(rgb(theme.inset)))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.show_palette = false;
+                                                run_palette(this, action, cx);
+                                            }))
+                                            .child(
+                                                div()
+                                                    .w(px(32.))
+                                                    .h(px(32.))
+                                                    .rounded_lg()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .bg(if selected { rgb(theme.accent) } else { rgb(theme.inset) })
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(if selected { rgb(theme.accent_ink) } else { rgb(theme.muted) })
+                                                    .child(command.glyph),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(command.title))
+                                                    .child(div().text_xs().text_color(rgb(theme.muted)).child(command.detail)),
+                                            )
+                                            .child(kbd(theme, command.hint))
+                                            .into_any_element(),
+                                    );
+                                }
+                                rows
+                            }),
+                    )
+                    .child(
+                        div()
+                            .px_4()
+                            .h(px(38.))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .border_t_1()
+                            .border_color(rgb(theme.line))
+                            .bg(rgb(theme.raised))
+                            .child(hint_pair(theme, "↵", "Run"))
+                            .child(hint_pair(theme, "Esc", "Close"))
+                            .child(div().flex_1())
+                            .child(div().font_family("JetBrains Mono").text_xs().text_color(rgb(theme.muted)).child(format!("{count} commands"))),
+                    ),
             )
     }
 
     fn settings(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let dark = self.prefs.appearance == Appearance::Dark;
         div()
             .id("settings-scrim")
             .absolute()
             .inset_0()
-            .bg(gpui::rgba(0x00000066))
+            .bg(gpui::rgba(theme.scrim))
             .flex()
             .justify_center()
             .items_center()
@@ -1499,45 +2007,91 @@ impl Lab {
             .child(
                 div()
                     .id("settings-panel")
-                    .w(px(480.))
+                    .w(px(620.))
                     .rounded_2xl()
-                    .bg(rgb(theme.raised))
+                    .bg(rgb(theme.surface))
                     .border_1()
                     .border_color(rgb(theme.line))
-                    .p_5()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
+                    .shadow_lg()
+                    .overflow_hidden()
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(div().text_lg().child("Settings"))
-                    .child(div().text_sm().text_color(rgb(theme.muted)).child("Appearance, the command-line tool, and the template library."))
-                    .child(chip(theme, "Toggle appearance").id("set-appearance").on_click(cx.listener(|this, _, _, cx| {
-                        this.prefs.appearance = if this.prefs.appearance == Appearance::Dark { Appearance::Light } else { Appearance::Dark };
-                        this.persist();
-                        cx.notify();
-                    })))
-                    .child(chip(theme, "Show install banner").id("set-banner").on_click(cx.listener(|this, _, _, cx| {
-                        this.prefs.cli_banner_dismissed = false;
-                        this.persist();
-                        cx.notify();
-                    })))
-                    .child(chip(theme, "Add default templates").id("set-defaults").on_click(cx.listener(|this, _, _, cx| {
-                        for mut template in Template::defaults() {
-                            template.id = Uuid::new_v4();
-                            template.name = unique_name(&this.templates, &template.name);
-                            this.templates.push(template);
-                        }
-                        this.persist();
-                        cx.notify();
-                    })))
-                    .child(chip(theme, "Reset ignored checks").id("set-reset").on_click(cx.listener(|this, _, _, cx| {
-                        this.prefs.acknowledged.clear();
-                        this.diagnostics.acknowledged.clear();
-                        this.persist();
-                        cx.notify();
-                    })))
-                    .child(div().font_family("JetBrains Mono").text_xs().text_color(rgb(theme.faint)).child(notification_lab::paths::templates_path().display().to_string()))
-                    .child(chip(theme, "Close").id("set-close").on_click(cx.listener(|this, _, _, cx| { this.show_settings = false; cx.notify(); }))),
+                    .child(
+                        div()
+                            .px_5()
+                            .py_4()
+                            .border_b_1()
+                            .border_color(rgb(theme.line))
+                            .bg(theme.wash())
+                            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.accent)).child("WORKBENCH"))
+                            .child(div().mt_1().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child("Settings"))
+                            .child(div().text_sm().text_color(rgb(theme.muted)).child("Appearance, the command-line tool, and the template library.")),
+                    )
+                    .child(
+                        div()
+                            .p_4()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.faint)).child("APPEARANCE"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(theme_card(theme, "Dark", "Ink canvas, mint accent", dark).id("set-dark").on_click(cx.listener(|this, _, _, cx| {
+                                        this.prefs.appearance = Appearance::Dark;
+                                        this.persist();
+                                        cx.notify();
+                                    })))
+                                    .child(theme_card(theme, "Light", "Paper canvas, deep teal", !dark).id("set-light").on_click(cx.listener(|this, _, _, cx| {
+                                        this.prefs.appearance = Appearance::Light;
+                                        this.persist();
+                                        cx.notify();
+                                    }))),
+                            )
+                            .child(div().mt_1().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.faint)).child("TOOLS AND LIBRARY"))
+                            .child(settings_row(theme, "CLI", "Install banner", "Show the notiflab banner above the workbench.", "Show", "set-banner", cx, |this, cx| {
+                                this.prefs.cli_banner_dismissed = false;
+                                this.persist();
+                                cx.notify();
+                            }))
+                            .child(settings_row(theme, "LIB", "Template library", "Add the built-in examples beside the templates you already saved.", "Add defaults", "set-defaults", cx, |this, cx| {
+                                for mut template in Template::defaults() {
+                                    template.id = Uuid::new_v4();
+                                    template.name = unique_name(&this.templates, &template.name);
+                                    this.templates.push(template);
+                                }
+                                this.persist();
+                                cx.notify();
+                            }))
+                            .child(settings_row(theme, "HLTH", "Health checks", "Bring back checks that were marked not an issue.", "Reset", "set-reset", cx, |this, cx| {
+                                this.prefs.acknowledged.clear();
+                                this.diagnostics.acknowledged.clear();
+                                this.persist();
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .px_3()
+                                    .py_3()
+                                    .rounded_xl()
+                                    .bg(rgb(theme.inset))
+                                    .border_1()
+                                    .border_color(rgb(theme.line))
+                                    .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.faint)).child("LIBRARY FILE"))
+                                    .child(div().mt_1().font_family("JetBrains Mono").text_xs().text_color(rgb(theme.muted)).child(notification_lab::paths::templates_path().display().to_string())),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px_4()
+                            .py_3()
+                            .border_t_1()
+                            .border_color(rgb(theme.line))
+                            .flex()
+                            .justify_end()
+                            .bg(rgb(theme.raised))
+                            .child(primary_chip(theme, "Done").id("set-close").on_click(cx.listener(|this, _, _, cx| { this.show_settings = false; cx.notify(); }))),
+                    ),
             )
     }
 
@@ -1549,7 +2103,8 @@ impl Lab {
             .bg(rgb(theme.surface))
             .border_1()
             .border_color(rgb(theme.line))
-            .child(div().text_xs().text_color(rgb(theme.faint)).mb_2().child(title.to_string()))
+            .shadow_md()
+            .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.faint)).mb_3().child(title.to_uppercase()))
             .child(body)
     }
 }
@@ -1557,15 +2112,153 @@ impl Lab {
 fn chip(theme: Theme, label: &str) -> gpui::Div {
     div()
         .px_3()
-        .py_1()
-        .rounded_full()
+        .h(px(30.))
+        .flex()
+        .items_center()
+        .rounded_lg()
         .bg(rgb(theme.raised))
         .border_1()
         .border_color(rgb(theme.line))
         .text_xs()
+        .font_weight(gpui::FontWeight::MEDIUM)
         .cursor_pointer()
-        .hover(|style| style.border_color(rgb(theme.accent)))
+        .hover(|style| style.border_color(rgb(theme.accent)).bg(rgb(theme.inset)))
         .child(label.to_string())
+}
+
+fn primary_chip(theme: Theme, label: &str) -> gpui::Div {
+    div()
+        .px_3()
+        .h(px(30.))
+        .flex()
+        .items_center()
+        .rounded_lg()
+        .bg(rgb(theme.accent))
+        .text_color(rgb(theme.accent_ink))
+        .text_xs()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .hover(|style| style.opacity(0.9))
+        .child(label.to_string())
+}
+
+fn seg(theme: Theme, label: &str, selected: bool) -> gpui::Div {
+    div()
+        .px_3()
+        .h(px(26.))
+        .flex()
+        .items_center()
+        .rounded_lg()
+        .bg(if selected { rgb(theme.surface) } else { rgb(theme.inset) })
+        .text_xs()
+        .font_weight(if selected { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::MEDIUM })
+        .text_color(if selected { rgb(theme.text) } else { rgb(theme.muted) })
+        .cursor_pointer()
+        .child(label.to_string())
+}
+
+fn kbd(theme: Theme, label: &str) -> impl IntoElement {
+    div()
+        .px_2()
+        .h(px(22.))
+        .flex()
+        .items_center()
+        .rounded_md()
+        .bg(rgb(theme.surface))
+        .border_1()
+        .border_color(rgb(theme.line))
+        .font_family("JetBrains Mono")
+        .text_xs()
+        .text_color(rgb(theme.muted))
+        .child(label.to_string())
+}
+
+fn hint_pair(theme: Theme, key: &str, label: &str) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(kbd(theme, key))
+        .child(div().text_xs().text_color(rgb(theme.faint)).child(label.to_string()))
+}
+
+fn stat(theme: Theme, label: &str, value: &str, hint: &str, tone: u32) -> impl IntoElement {
+    div()
+        .flex_1()
+        .rounded_2xl()
+        .bg(rgb(theme.surface))
+        .border_1()
+        .border_color(rgb(theme.line))
+        .shadow_md()
+        .overflow_hidden()
+        .child(div().h(px(3.)).bg(rgb(tone)))
+        .child(
+            div()
+                .px_3()
+                .py_3()
+                .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.faint)).child(label.to_string()))
+                .child(div().mt_1().text_2xl().font_weight(gpui::FontWeight::SEMIBOLD).child(value.to_string()))
+                .child(div().text_xs().text_color(rgb(theme.muted)).child(hint.to_string())),
+        )
+}
+
+fn theme_card(theme: Theme, title: &str, detail: &str, selected: bool) -> gpui::Div {
+    div()
+        .flex_1()
+        .p_3()
+        .rounded_xl()
+        .bg(if selected { rgb(theme.accent_soft) } else { rgb(theme.raised) })
+        .border_1()
+        .border_color(if selected { rgb(theme.accent) } else { rgb(theme.line) })
+        .cursor_pointer()
+        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_string()))
+        .child(div().mt_1().text_xs().text_color(rgb(theme.muted)).child(detail.to_string()))
+}
+
+fn settings_row(
+    theme: Theme,
+    mark: &str,
+    title: &str,
+    detail: &str,
+    action: &str,
+    id: &'static str,
+    cx: &mut Context<Lab>,
+    on_click: impl Fn(&mut Lab, &mut Context<Lab>) + 'static,
+) -> impl IntoElement {
+    div()
+        .px_3()
+        .py_3()
+        .rounded_xl()
+        .bg(rgb(theme.raised))
+        .border_1()
+        .border_color(rgb(theme.line))
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .w(px(40.))
+                .h(px(40.))
+                .rounded_xl()
+                .bg(rgb(theme.inset))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(theme.accent))
+                .child(mark.to_string()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_string()))
+                .child(div().text_xs().text_color(rgb(theme.muted)).child(detail.to_string())),
+        )
+        .child(chip(theme, action).id(id).on_click(cx.listener(move |this, _, _, cx| on_click(this, cx))))
 }
 
 fn labeled(theme: Theme, label: &str, field: Entity<TextField>) -> impl IntoElement {
@@ -1573,55 +2266,133 @@ fn labeled(theme: Theme, label: &str, field: Entity<TextField>) -> impl IntoElem
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_xs().text_color(rgb(theme.faint)).child(label.to_string()))
-        .child(div().px_2().py_1().rounded_md().bg(rgb(theme.raised)).border_1().border_color(rgb(theme.line)).child(field))
+        .child(div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(theme.faint)).child(label.to_string()))
+        .child(div().px_2().py_1().rounded_lg().bg(rgb(theme.inset)).border_1().border_color(rgb(theme.line)).child(field))
 }
 
 fn choice_row(theme: Theme, label: &str, value: String, cx: &mut Context<Lab>, on_click: impl Fn(&mut Lab, &mut Context<Lab>) + 'static) -> impl IntoElement {
     div()
         .id(SharedString::from(format!("choice-{label}")))
+        .h(px(32.))
+        .px_2()
+        .rounded_lg()
         .flex()
         .justify_between()
         .items_center()
         .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme.inset)))
         .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
         .child(div().text_xs().text_color(rgb(theme.faint)).child(label.to_string()))
-        .child(div().text_sm().child(value))
+        .child(
+            div()
+                .px_2()
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .rounded_md()
+                .bg(rgb(theme.inset))
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(value),
+        )
 }
 
 fn heading(theme: Theme, title: &str, detail: &str) -> impl IntoElement {
     div()
-        .child(div().text_2xl().font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_string()))
+        .child(div().text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(theme.accent)).child("NOTIFICATION LAB"))
+        .child(div().mt_1().text_2xl().font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_string()))
         .child(div().text_sm().text_color(rgb(theme.muted)).child(detail.to_string()))
 }
 
 fn empty(theme: Theme, title: &str, message: &str) -> impl IntoElement {
     div()
         .p_6()
-        .child(div().text_sm().child(title.to_string()))
-        .child(div().text_xs().text_color(rgb(theme.faint)).child(message.to_string()))
+        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_string()))
+        .child(div().mt_1().text_xs().text_color(rgb(theme.faint)).child(message.to_string()))
 }
 
 fn event_line(theme: Theme, event: notification_lab::model::LogEvent) -> impl IntoElement {
+    let tone = match event.kind {
+        EventKind::Error => theme.danger,
+        EventKind::Warning | EventKind::Scheduled => theme.warn,
+        EventKind::Clicked | EventKind::Action | EventKind::Reply => theme.accent,
+        EventKind::Delivered | EventKind::Presented => theme.ok,
+        _ => theme.muted,
+    };
     div()
         .flex()
+        .items_center()
         .gap_3()
-        .py_1()
-        .child(div().font_family("JetBrains Mono").text_xs().text_color(rgb(theme.faint)).child(event.time_label()))
-        .child(div().text_xs().text_color(rgb(theme.accent)).child(event.kind.raw()))
-        .child(div().text_sm().child(event.title.clone()))
+        .child(div().w(px(3.)).h(px(28.)).rounded_full().bg(rgb(tone)))
+        .child(div().w(px(64.)).font_family("JetBrains Mono").text_xs().text_color(rgb(theme.faint)).child(event.at.format("%H:%M:%S").to_string()))
+        .child(
+            div()
+                .w(px(86.))
+                .h(px(22.))
+                .px_2()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(rgb(theme.inset))
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(tone))
+                .child(event.kind.raw()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(event.title.clone()))
+                .when(!event.detail.is_empty(), |this| {
+                    this.child(div().text_xs().text_color(rgb(theme.muted)).child(event.detail.clone()))
+                }),
+        )
+        .child(
+            div()
+                .px_2()
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .rounded_md()
+                .bg(rgb(theme.inset))
+                .text_xs()
+                .text_color(rgb(theme.faint))
+                .child(if event.template_name.is_empty() { "Lab".into() } else { event.template_name.clone() }),
+        )
 }
 
 fn meta(theme: Theme, key: &str, value: &str) -> impl IntoElement {
     div()
         .flex()
+        .items_center()
         .gap_2()
+        .py(px(2.))
         .child(div().w(px(84.)).font_family("JetBrains Mono").text_xs().text_color(rgb(theme.faint)).child(key.to_string()))
         .child(div().font_family("JetBrains Mono").text_xs().child(if value.is_empty() { "—".to_string() } else { value.to_string() }))
 }
 
+fn inspector_label(theme: Theme, label: &str) -> impl IntoElement {
+    div()
+        .mt_3()
+        .mb_1()
+        .text_xs()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(theme.faint))
+        .child(label.to_string())
+}
+
 fn section_label(theme: Theme, label: &str) -> impl IntoElement {
-    div().mt_3().text_xs().text_color(rgb(theme.faint)).child(label.to_string())
+    div()
+        .px_4()
+        .pt_4()
+        .pb_2()
+        .text_xs()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(theme.faint))
+        .child(label.to_string())
 }
 
 fn sound_label(sound: &str) -> String {
@@ -1671,6 +2442,10 @@ fn unique_name(templates: &[Template], base: &str) -> String {
 
 struct PaletteCommand {
     title: String,
+    detail: String,
+    glyph: String,
+    section: &'static str,
+    hint: &'static str,
     action: PaletteAction,
 }
 
@@ -1687,23 +2462,33 @@ enum PaletteAction {
 }
 
 fn palette_commands(lab: &Lab, query: &str) -> Vec<PaletteCommand> {
+    let jump = if cfg!(target_os = "macos") { "⌘↩" } else { "Ctrl+Enter" };
     let mut commands = vec![
-        PaletteCommand { title: "Send current template".into(), action: PaletteAction::Send },
-        PaletteCommand { title: "New template".into(), action: PaletteAction::New },
-        PaletteCommand { title: "Activity".into(), action: PaletteAction::Activity },
-        PaletteCommand { title: "Notification Center".into(), action: PaletteAction::Center },
-        PaletteCommand { title: "Scheduled".into(), action: PaletteAction::Scheduled },
-        PaletteCommand { title: "Diagnostics".into(), action: PaletteAction::Diagnostics },
-        PaletteCommand { title: "Settings".into(), action: PaletteAction::Settings },
+        PaletteCommand { title: "Send current template".into(), detail: "Post the open template now".into(), glyph: "S".into(), section: "Actions", hint: jump, action: PaletteAction::Send },
+        PaletteCommand { title: "New template".into(), detail: "Start a blank notification".into(), glyph: "N".into(), section: "Actions", hint: "Ctrl+N", action: PaletteAction::New },
+        PaletteCommand { title: "Settings".into(), detail: "Appearance, library, and health".into(), glyph: ",".into(), section: "Actions", hint: "Ctrl+,", action: PaletteAction::Settings },
+        PaletteCommand { title: "Activity".into(), detail: "Sends, deliveries, and replies".into(), glyph: "A".into(), section: "Go to", hint: "Ctrl+1", action: PaletteAction::Activity },
+        PaletteCommand { title: "Notification Center".into(), detail: "Banners still listed".into(), glyph: "C".into(), section: "Go to", hint: "Ctrl+2", action: PaletteAction::Center },
+        PaletteCommand { title: "Scheduled".into(), detail: "Delayed sends counting down".into(), glyph: "T".into(), section: "Go to", hint: "Ctrl+3", action: PaletteAction::Scheduled },
+        PaletteCommand { title: "Health".into(), detail: "Why a banner may not appear".into(), glyph: "H".into(), section: "Go to", hint: "Ctrl+4", action: PaletteAction::Diagnostics },
     ];
     for template in &lab.templates {
-        commands.push(PaletteCommand { title: template.name.clone(), action: PaletteAction::Template(template.id) });
+        commands.push(PaletteCommand {
+            title: template.name.clone(),
+            detail: if template.title.is_empty() { "Open this template".into() } else { template.title.clone() },
+            glyph: template.name.chars().next().unwrap_or('T').to_uppercase().to_string(),
+            section: "Templates",
+            hint: "Open",
+            action: PaletteAction::Template(template.id),
+        });
     }
     let needle = query.trim().to_ascii_lowercase();
     if needle.is_empty() {
         commands
     } else {
-        commands.into_iter().filter(|command| command.title.to_ascii_lowercase().contains(&needle)).collect()
+        commands.into_iter().filter(|command| {
+            command.title.to_ascii_lowercase().contains(&needle) || command.detail.to_ascii_lowercase().contains(&needle)
+        }).collect()
     }
 }
 
