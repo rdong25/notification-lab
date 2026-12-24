@@ -1,6 +1,4 @@
-.build/
-build/
-.swiftpm/
-*.xcodeproj/
-xcuserdata/
+/target/
+**/*.rs.bk
 .DS_Store
+build/
